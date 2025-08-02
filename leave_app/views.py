@@ -3,6 +3,7 @@ from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.contrib import messages
+from django.core.exceptions import ValidationError # <-- AJOUTE CET IMPORT
 from .models import Employee, Leave
 from .forms import LeaveRequestForm, CustomUserCreationForm
 from django.utils import timezone
@@ -21,21 +22,19 @@ def home_view(request):
 # Vue pour l'inscription d'un nouvel utilisateur/employé
 def register_view(request):
     if request.method == 'POST':
-        form = CustomUserCreationForm(request.POST) # <-- Utilise CustomUserCreationForm
+        form = CustomUserCreationForm(request.POST)
         if form.is_valid():
-            user = form.save() # Sauvegarde l'utilisateur (username, password)
-            # Sauvegarde l'email sur l'objet User si ce n'est pas déjà fait
+            user = form.save()
             user.email = form.cleaned_data.get('email')
             user.save()
 
-            # Créer un profil Employee pour le nouvel utilisateur
             Employee.objects.create(
                 user=user,
-                first_name=form.cleaned_data.get('first_name'), # <-- Utilise le prénom du formulaire
-                last_name=form.cleaned_data.get('last_name'),   # <-- Utilise le nom du formulaire
+                first_name=form.cleaned_data.get('first_name'),
+                last_name=form.cleaned_data.get('last_name'),
                 employee_id=f'EMP-{user.id}',
-                email=form.cleaned_data.get('email'), # <-- Utilise l'email du formulaire
-                date_of_hire=timezone.now().date(), # Date d'embauche par défaut à aujourd'hui
+                email=form.cleaned_data.get('email'),
+                date_of_hire=timezone.now().date(),
                 position='Personnel',
                 department='Général'
             )
@@ -47,11 +46,11 @@ def register_view(request):
                 for error in errors:
                     messages.error(request, f"Erreur sur le champ '{field}': {error}")
     else:
-        form = CustomUserCreationForm() # <-- Utilise CustomUserCreationForm
+        form = CustomUserCreationForm()
     return render(request, 'registration/register.html', {'form': form})
 
 # Vue pour la connexion
-def login_view(request): # <-- Assurez-vous que cette fonction est bien présente
+def login_view(request):
     if request.method == 'POST':
         form = AuthenticationForm(request, data=request.POST)
         if form.is_valid():
@@ -67,12 +66,11 @@ def login_view(request): # <-- Assurez-vous que cette fonction est bien présent
 
 # Vue pour la déconnexion
 @login_required
-def logout_view(request): # <-- Assurez-vous que cette fonction est bien présente
+def logout_view(request):
     logout(request)
     messages.info(request, "Vous avez été déconnecté(e).")
     return redirect('home')
 
-# Vue pour demander un congé
 @login_required
 def request_leave_view(request):
     try:
@@ -87,9 +85,20 @@ def request_leave_view(request):
             leave = form.save(commit=False)
             leave.employee = employee
             leave.status = 'PENDING'
-            leave.save()
-            messages.success(request, "Votre demande de congé a été soumise avec succès et est en attente d'approbation.")
-            return redirect('my_leaves')
+
+            try:
+                leave.full_clean()  # Exécute la méthode clean() + les validations du modèle
+                leave.save()
+                messages.success(request, "Votre demande de congé a été soumise avec succès.")
+                return redirect('my_leaves')
+
+            except ValidationError as e:
+                # e.message peut être une string ou une liste — on affiche tout
+                for field, errors in e.message_dict.items():
+                    for error in errors:
+                        form.add_error(field if field != '__all__' else None, error)
+                messages.error(request, "Erreur lors de la soumission : veuillez corriger le formulaire.")
+
         else:
             messages.error(request, "Veuillez corriger les erreurs dans le formulaire.")
     else:
@@ -144,6 +153,9 @@ def manage_leave_view(request, pk):
             leave.approved_by = request.user
             leave.approved_rejected_at = timezone.now()
             leave.manager_comments = manager_comments
+            
+            # Utilisation de save() qui inclut la validation du modèle
+            # Bien que peu probable ici, c'est une bonne pratique
             leave.save()
 
             if leave.leave_type in ['VACATION', 'PERSONAL', 'FAMILY']:
@@ -174,11 +186,10 @@ def manage_leave_view(request, pk):
     }
     return render(request, 'leave_app/manage_leave.html', context)
 
-# Nouvelle vue pour afficher tous les congés des employés (pour les responsables)
+# Vue pour afficher tous les congés des employés (pour les responsables)
 @login_required
-@user_passes_test(is_manager_check, login_url='home') # Seuls les responsables peuvent accéder à cette vue
+@user_passes_test(is_manager_check, login_url='home')
 def all_employees_leaves_view(request):
-    # Récupère toutes les demandes de congé, triées par date de demande la plus récente
     all_leaves = Leave.objects.all().order_by('-requested_at')
 
     context = {
@@ -186,41 +197,41 @@ def all_employees_leaves_view(request):
     }
     return render(request, 'leave_app/all_employees_leaves.html', context)
 
-# Nouvelle vue pour modifier un congé (pour les responsables)
+# Vue pour modifier un congé (pour les responsables)
 @login_required
 @user_passes_test(is_manager_check, login_url='home')
 def edit_leave_view(request, pk):
     leave = get_object_or_404(Leave, pk=pk)
 
     if request.method == 'POST':
-        form = LeaveRequestForm(request.POST, instance=leave) # Pré-remplit le formulaire avec l'instance existante
+        form = LeaveRequestForm(request.POST, instance=leave)
         if form.is_valid():
-            form.save() # Sauvegarde les modifications
-            messages.success(request, "Le congé a été modifié avec succès.")
-            return redirect('all_employees_leaves') # Redirige vers la liste de tous les congés
+            try:
+                # Sauvegarde les modifications. Le .save() appellera la validation du modèle.
+                form.save() 
+                messages.success(request, "Le congé a été modifié avec succès.")
+                return redirect('all_employees_leaves')
+            except ValidationError as e:
+                messages.error(request, e.message)
+                form.add_error(None, e.message)
         else:
             messages.error(request, "Veuillez corriger les erreurs dans le formulaire.")
     else:
-        form = LeaveRequestForm(instance=leave) # Affiche le formulaire pré-rempli
+        form = LeaveRequestForm(instance=leave)
 
     context = {
         'form': form,
-        'leave': leave, # Passe l'objet congé au template pour afficher les détails
+        'leave': leave,
     }
     return render(request, 'leave_app/edit_leave.html', context)
 
-# Nouvelle vue pour supprimer un congé (pour les responsables)
+# Vue pour supprimer un congé (pour les responsables)
 @login_required
 @user_passes_test(is_manager_check, login_url='home')
 def delete_leave_view(request, pk):
     leave = get_object_or_404(Leave, pk=pk)
 
     if request.method == 'POST':
-        # Vérifiez que le congé n'est pas déjà approuvé ou rejetté si vous voulez éviter la suppression
-        # if leave.status == 'APPROVED' or leave.status == 'REJECTED':
-        #     messages.error(request, "Impossible de supprimer un congé déjà traité.")
-        #     return redirect('all_employees_leaves')
-
         leave.delete()
         messages.success(request, "Le congé a été supprimé avec succès.")
         return redirect('all_employees_leaves')
@@ -228,5 +239,4 @@ def delete_leave_view(request, pk):
     context = {
         'leave': leave
     }
-    # Pour une confirmation simple, on peut afficher une page de confirmation
     return render(request, 'leave_app/confirm_delete_leave.html', context)

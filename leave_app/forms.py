@@ -2,10 +2,14 @@ from django import forms
 from django.contrib.auth.forms import UserCreationForm # Importe UserCreationForm
 from .models import Leave
 
+from django import forms
+from django.contrib.auth.forms import UserCreationForm
+from .models import Leave
+
 class LeaveRequestForm(forms.ModelForm):
     class Meta:
-        model = Leave # Ce formulaire est basé sur le modèle Leave
-        fields = ['start_date', 'end_date', 'leave_type', 'reason'] # Champs que l'utilisateur peut remplir
+        model = Leave
+        fields = ['start_date', 'end_date', 'leave_type', 'reason']
         widgets = {
             'start_date': forms.DateInput(attrs={'type': 'date', 'class': 'form-input'}),
             'end_date': forms.DateInput(attrs={'type': 'date', 'class': 'form-input'}),
@@ -19,7 +23,10 @@ class LeaveRequestForm(forms.ModelForm):
             'reason': "Raison (optionnel)",
         }
 
-    # Vous pouvez ajouter des validations personnalisées ici
+    def __init__(self, *args, **kwargs):
+        self.employee = kwargs.pop('employee', None)  # On récupère l'employé depuis la vue
+        super().__init__(*args, **kwargs)
+
     def clean(self):
         cleaned_data = super().clean()
         start_date = cleaned_data.get('start_date')
@@ -28,7 +35,23 @@ class LeaveRequestForm(forms.ModelForm):
         if start_date and end_date:
             if start_date > end_date:
                 raise forms.ValidationError("La date de fin ne peut pas être antérieure à la date de début.")
+
+            if self.employee:
+                existing_leaves = Leave.objects.filter(
+                    employee=self.employee,
+                    start_date__lte=end_date,
+                    end_date__gte=start_date,
+                    status__in=['PENDING', 'APPROVED']
+                )
+
+                if self.instance.pk:
+                    existing_leaves = existing_leaves.exclude(pk=self.instance.pk)
+
+                if existing_leaves.exists():
+                    raise forms.ValidationError("Une demande de congé existe déjà sur cette période.")
+
         return cleaned_data
+
 
 # Nouveau formulaire pour l'inscription avec prénom et nom
 class CustomUserCreationForm(UserCreationForm):

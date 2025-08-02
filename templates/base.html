@@ -12,7 +12,7 @@
     <!-- Lien vers notre fichier CSS personnalisé -->
     <link rel="stylesheet" href="{% static 'css/style.css' %}">
 </head>
-<body class="flex min-h-screen">
+<body class="flex min-h-screen" style="display: flex; width: auto;min-height: 100dvh; gap: 2rem;">
     <!-- Panneau de gauche (Menu) -->
     <aside class="sidebar w-64 flex-shrink-0">
         <div class="text-3xl font-bold mb-8 text-indigo-400">ELIE SCHOOL</div>
@@ -38,10 +38,10 @@
     </aside>
 
     <!-- Panneau de droite (Contenu principal) -->
-    <main class="flex-grow p-8">
+    <main class="flex-grow p-8" style="display: flex; justify-content: center; align-items: center;">
         <div class="max-w-4xl mx-auto">
             <!-- Titre de la page -->
-            <h1 class="header-title">{% block page_title %}{% endblock %}</h1>
+            <h1 class="header-title" style="text-align: center;">{% block page_title %}{% endblock %}</h1>
 
             <!-- Messages Django (succès, erreur, etc.) -->
             {% if messages %}
